@@ -25,6 +25,9 @@ from tools.schedule import (
     send_care_reminder_to_kakao,
 )
 
+# 배포 확인용 버전 문자열 (코드 변경 시 갱신 → /health 로 반영 여부 확인)
+APP_VERSION = "2026-11-27-error-surfacing"
+
 # ── MCP 서버 인스턴스 ─────────────────────────────────────────────
 mcp = FastMCP(
     name="tree-doctor-mcp",
@@ -40,12 +43,12 @@ mcp = FastMCP(
 # ── Health check (Railway / PlayMCP 연결 확인용) ──────────────────
 @mcp.custom_route("/", methods=["GET"])
 async def root(request: Request) -> JSONResponse:
-    return JSONResponse({"status": "ok", "service": "tree-doctor-mcp"})
+    return JSONResponse({"status": "ok", "service": "tree-doctor-mcp", "version": APP_VERSION})
 
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request: Request) -> JSONResponse:
-    return JSONResponse({"status": "ok"})
+    return JSONResponse({"status": "ok", "version": APP_VERSION})
 
 
 # ── Tool 등록 ─────────────────────────────────────────────────────
