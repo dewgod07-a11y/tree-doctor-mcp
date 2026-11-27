@@ -9,35 +9,51 @@ import httpx
 from config.settings import settings
 
 
-def _kakao_headers() -> dict:
-    return {"Authorization": f"KakaoAK {settings.KAKAO_REST_API_KEY}"}
-
-
-async def _geocode_address(address: str):
-    async with httpx.AsyncClient() as client:
-        try:
-            resp = await client.get(
-                f"{settings.KAKAO_MAP_API_BASE}/search/address.json",
-                headers=_kakao_headers(),
-                params={"query": address}, timeout=5.0,
-            )
-            docs = resp.json().get("documents", [])
-            if docs:
-                return float(docs[0]["y"]), float(docs[0]["x"])
-            resp2 = await client.get(
-                f"{settings.KAKAO_MAP_API_BASE}/search/keyword.json",
-                headers=_kakao_headers(),
-                params={"query": address, "size": 1}, timeout=5.0,
-            )
-            docs2 = resp2.json().get("documents", [])
-            if docs2:
-                return float(docs2[0]["y"]), float(docs2[0]["x"])
-        except Exception:
-            pass
+def _kakao_key_problem() -> str | None:
+    """Kakao REST API 키가 비었거나 플레이스홀더(비ASCII)이면 사유를 반환."""
+    key = (settings.KAKAO_REST_API_KEY or "").strip()
+    if not key:
+        return "KAKAO_REST_API_KEY 환경변수가 설정되지 않았습니다."
+    if not key.isascii() or key.startswith("여기에"):
+        return "KAKAO_REST_API_KEY 가 플레이스홀더 값입니다. 실제 REST API 키로 교체하세요."
     return None
 
 
-async def _kakao_keyword_search(client, query: str, lon: float, lat: float, radius_m: int) -> list:
+def _kakao_headers() -> dict:
+    return {"Authorization": f"KakaoAK {settings.KAKAO_REST_API_KEY.strip()}"}
+
+
+def _describe_error(resp: httpx.Response) -> str:
+    try:
+        body = resp.json()
+        msg = body.get("message") or body.get("msg") or ""
+    except Exception:
+        msg = resp.text[:200]
+    return f"Kakao API HTTP {resp.status_code}: {msg}"
+
+
+async def _geocode_address(client, address: str, errors: list):
+    for path, params in (
+        ("address.json", {"query": address}),
+        ("keyword.json", {"query": address, "size": 1}),
+    ):
+        try:
+            resp = await client.get(
+                f"{settings.KAKAO_MAP_API_BASE}/search/{path}",
+                headers=_kakao_headers(), params=params, timeout=5.0,
+            )
+            if resp.status_code != 200:
+                errors.append(f"geocode {path}: {_describe_error(resp)}")
+                continue
+            docs = resp.json().get("documents", [])
+            if docs:
+                return float(docs[0]["y"]), float(docs[0]["x"])
+        except Exception as e:
+            errors.append(f"geocode {path}: {type(e).__name__}: {e}")
+    return None
+
+
+async def _kakao_keyword_search(client, query: str, lon: float, lat: float, radius_m: int, errors: list) -> list:
     try:
         resp = await client.get(
             f"{settings.KAKAO_MAP_API_BASE}/search/keyword.json",
@@ -47,8 +63,9 @@ async def _kakao_keyword_search(client, query: str, lon: float, lat: float, radi
         )
         if resp.status_code == 200:
             return resp.json().get("documents", [])
-    except Exception:
-        pass
+        errors.append(f"search '{query}': {_describe_error(resp)}")
+    except Exception as e:
+        errors.append(f"search '{query}': {type(e).__name__}: {e}")
     return []
 
 
@@ -69,18 +86,31 @@ async def find_tree_hospital_nearby(
     """
     kakao_map_url = f"https://map.kakao.com/?q=나무병원&where={location}"
 
-    coords = await _geocode_address(location)
+    key_problem = _kakao_key_problem()
+    if key_problem:
+        return {
+            "search_location": location,
+            "radius_km": radius_km,
+            "total_count": 0,
+            "hospitals": [],
+            "error": key_problem,
+            "kakao_map_url": kakao_map_url,
+        }
 
+    errors: list = []
     hospitals: list = []
-    if coords:
-        lat, lon = coords
-        radius_m = int(min(radius_km * 1000, 20000))
-        async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient() as client:
+        coords = await _geocode_address(client, location, errors)
+        if coords:
+            lat, lon = coords
+            radius_m = int(min(radius_km * 1000, 20000))
             results = await asyncio.gather(
-                _kakao_keyword_search(client, "나무병원", lon, lat, radius_m),
-                _kakao_keyword_search(client, "수목진료소", lon, lat, radius_m),
-                _kakao_keyword_search(client, "나무의사", lon, lat, radius_m),
+                _kakao_keyword_search(client, "나무병원", lon, lat, radius_m, errors),
+                _kakao_keyword_search(client, "수목진료소", lon, lat, radius_m, errors),
+                _kakao_keyword_search(client, "나무의사", lon, lat, radius_m, errors),
             )
+        else:
+            results = []
         seen_ids: set = set()
         for docs in results:
             for d in docs:
@@ -96,6 +126,17 @@ async def find_tree_hospital_nearby(
                     "distance_km":   round(float(d.get("distance", 0)) / 1000, 2),
                     "kakao_url":     d.get("place_url", ""),
                 })
+
+    if not hospitals and errors:
+        return {
+            "search_location": location,
+            "radius_km": radius_km,
+            "total_count": 0,
+            "hospitals": [],
+            "error": "카카오 API 호출에 실패했습니다.",
+            "error_details": errors[:5],
+            "kakao_map_url": kakao_map_url,
+        }
 
     if not hospitals:
         return {
