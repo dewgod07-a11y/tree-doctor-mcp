@@ -11,9 +11,15 @@ tools/diagnosis.py
 from __future__ import annotations
 import json
 from anthropic import AsyncAnthropic
-from config.settings import settings
+from config.settings import settings, key_problem
 
 anthropic_client = AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
+
+
+def _ai_error(e: Exception) -> str:
+    """AI 호출 예외 메시지에 키 설정 문제(있으면)를 덧붙인다."""
+    problem = key_problem("ANTHROPIC_API_KEY", settings.ANTHROPIC_API_KEY)
+    return f"{e} ({problem})" if problem else str(e)
 
 
 def _to_list(val) -> list:
@@ -88,7 +94,7 @@ async def diagnose_tree_disease(
             else:
                 result = {"diagnoses": [], "general_advice": "AI 응답 파싱 실패", "need_expert": True}
     except Exception as e:
-        result = {"diagnoses": [], "general_advice": f"AI 진단 오류: {str(e)}", "need_expert": True}
+        result = {"diagnoses": [], "general_advice": f"AI 진단 오류: {_ai_error(e)}", "need_expert": True}
     result["input"] = {
         "tree_species": tree_species,
         "symptoms": symptoms,
@@ -163,7 +169,7 @@ async def diagnose_tree_disease_by_image(
                     pass
         return {"error": "AI 응답 파싱 실패", "image_url": image_url}
     except Exception as e:
-        return {"error": f"AI 비전 진단 오류: {str(e)}", "image_url": image_url}
+        return {"error": f"AI 비전 진단 오류: {_ai_error(e)}", "image_url": image_url}
 
 
 # ── Tool 3: get_pest_detail ──────────────────────────────────────────────────
@@ -275,4 +281,4 @@ async def get_seasonal_pest_alert(
                     pass
         return {"error": "파싱 실패", "month": month, "region": region}
     except Exception as e:
-        return {"error": f"AI 오류: {str(e)}", "month": month, "region": region}
+        return {"error": f"AI 오류: {_ai_error(e)}", "month": month, "region": region}

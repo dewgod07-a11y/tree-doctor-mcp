@@ -6,21 +6,16 @@ tools/hospital.py
 from __future__ import annotations
 import asyncio
 import httpx
-from config.settings import settings
+from config.settings import settings, key_problem
 
 
 def _kakao_key_problem() -> str | None:
     """Kakao REST API 키가 비었거나 플레이스홀더(비ASCII)이면 사유를 반환."""
-    key = (settings.KAKAO_REST_API_KEY or "").strip()
-    if not key:
-        return "KAKAO_REST_API_KEY 환경변수가 설정되지 않았습니다."
-    if not key.isascii() or key.startswith("여기에"):
-        return "KAKAO_REST_API_KEY 가 플레이스홀더 값입니다. 실제 REST API 키로 교체하세요."
-    return None
+    return key_problem("KAKAO_REST_API_KEY", settings.KAKAO_REST_API_KEY)
 
 
 def _kakao_headers() -> dict:
-    return {"Authorization": f"KakaoAK {settings.KAKAO_REST_API_KEY.strip()}"}
+    return {"Authorization": f"KakaoAK {settings.KAKAO_REST_API_KEY}"}
 
 
 def _describe_error(resp: httpx.Response) -> str:

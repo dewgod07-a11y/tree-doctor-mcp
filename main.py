@@ -26,7 +26,7 @@ from tools.schedule import (
 )
 
 # 배포 확인용 버전 문자열 (코드 변경 시 갱신 → /health 로 반영 여부 확인)
-APP_VERSION = "2026-11-27-error-surfacing"
+APP_VERSION = "2026-12-08-key-sanitize"
 
 # ── MCP 서버 인스턴스 ─────────────────────────────────────────────
 mcp = FastMCP(
