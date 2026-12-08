@@ -26,7 +26,28 @@ from tools.schedule import (
 )
 
 # 배포 확인용 버전 문자열 (코드 변경 시 갱신 → /health 로 반영 여부 확인)
-APP_VERSION = "2026-12-08-key-sanitize"
+APP_VERSION = "2026-12-08-env-check"
+
+# 키 전달 진단용 (임시): 값은 절대 노출하지 않고 이름/존재 여부만 표시
+_ENV_HINTS = ("KAKAO", "ANTHROPIC", "API", "KEY", "SECRET", "TOKEN")
+_SECRET_DIRS = ("/run/secrets", "/var/run/secrets", "/etc/secrets", "/secrets", "/app/secrets")
+
+
+def _env_diagnostics() -> dict:
+    names = sorted(n for n in os.environ if any(h in n.upper() for h in _ENV_HINTS))
+    files = {}
+    for d in _SECRET_DIRS:
+        try:
+            files[d] = sorted(os.listdir(d))[:30]
+        except OSError:
+            pass
+    return {
+        "key_env_names": names,
+        "KAKAO_REST_API_KEY_set": bool(os.environ.get("KAKAO_REST_API_KEY", "").strip()),
+        "ANTHROPIC_API_KEY_set": bool(os.environ.get("ANTHROPIC_API_KEY", "").strip()),
+        "dotenv_file_exists": os.path.exists(".env"),
+        "secret_dirs": files,
+    }
 
 # ── MCP 서버 인스턴스 ─────────────────────────────────────────────
 mcp = FastMCP(
@@ -48,7 +69,7 @@ async def root(request: Request) -> JSONResponse:
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request: Request) -> JSONResponse:
-    return JSONResponse({"status": "ok", "version": APP_VERSION})
+    return JSONResponse({"status": "ok", "version": APP_VERSION, "env": _env_diagnostics()})
 
 
 # ── Tool 등록 ─────────────────────────────────────────────────────
