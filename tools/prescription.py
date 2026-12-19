@@ -1,8 +1,8 @@
 """
 tools/prescription.py
-카테고리 3: 수목 처방 정보 Tools (3개, AI 생성 참고 정보)
+카테고리 3: 수목 처방 정보 Tools (3개)
   - get_treatment_prescription  : 수목 처방 조회
-  - search_approved_pesticide   : 농약 참고 정보 검색
+  - search_approved_pesticide   : 수목용 등록 농약 검색
   - get_tree_species_info       : 수종 정보 조회
 """
 from __future__ import annotations
@@ -10,13 +10,14 @@ import json
 import re
 from anthropic import AsyncAnthropic
 from config.settings import settings
+from tools import pesticide_db
+from tools.pesticide_db import NO_PESTICIDE_RULE, scrub
 
 anthropic_client = AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
 
-PESTICIDE_DISCLAIMER = (
-    "AI가 생성한 참고 정보이며 공식 처방이나 농약 등록 정보가 아닙니다. "
-    "등록이 취소되었거나 사용이 금지된 농약이 포함될 수 있으니, 사용 전 "
-    "농약안전정보시스템(psis.rda.go.kr)에서 등록 여부를 확인하고 나무의사와 상담하세요."
+PRESCRIPTION_DISCLAIMER = (
+    "처치 방법은 AI가 생성한 참고 정보이며 공식 처방이 아닙니다. 실제 처방은 나무의사에게 받으세요. "
+    f"농약 정보: {pesticide_db.DISCLAIMER}"
 )
 
 
@@ -41,7 +42,8 @@ async def get_treatment_prescription(
     organic_only: bool = False,
 ) -> dict:
     """
-    진단된 병해충의 방제·처치 방법을 AI가 생성한 참고 정보로 안내합니다.
+    진단된 병해충의 처치 방법(AI 참고 정보)과 해당 수목에 등록된 농약(농약안전정보시스템 자료)을 안내합니다.
+    recommended_pesticides에 없는 약제는 권하지 마세요.
     공식 처방이 아니므로 결과의 disclaimer를 사용자에게 함께 안내하세요.
 
     Args:
@@ -55,6 +57,7 @@ async def get_treatment_prescription(
 당신은 산림청 공인 수목 처방 전문가입니다.
 아래 수목 병해충에 대한 처방을 JSON 형식으로 제공하세요.
 {organic_note}
+{NO_PESTICIDE_RULE}
 (다른 설명 없이 JSON만 반환)
 
 수종: {tree_species}
@@ -74,14 +77,6 @@ async def get_treatment_prescription(
       "precautions": ["주의사항1", "주의사항2"]
     }}
   ],
-  "recommended_pesticides": [
-    {{
-      "product_name": "약제명",
-      "active_ingredient": "유효성분",
-      "dilution_ratio": "희석 배수",
-      "application_method": "처리 방법"
-    }}
-  ],
   "follow_up": "처치 후 모니터링 방법",
   "need_professional": true
 }}
@@ -94,7 +89,16 @@ async def get_treatment_prescription(
         )
         result = _parse_json(response.content[0].text)
         if isinstance(result, dict) and result:
-            result["disclaimer"] = PESTICIDE_DISCLAIMER
+            result = scrub(result)
+            found = {"pesticides": []} if organic_only else pesticide_db.search(pest_name, tree_species, limit=5)
+            result["recommended_pesticides"] = found["pesticides"]
+            if organic_only:
+                result["pesticide_note"] = "친환경 처방만 요청하여 농약은 안내하지 않았습니다."
+            elif not found["pesticides"]:
+                result["pesticide_note"] = pesticide_db.NOT_FOUND
+            elif "match_note" in found:
+                result["pesticide_note"] = found["match_note"]
+            result["disclaimer"] = PRESCRIPTION_DISCLAIMER
             return result
     except Exception:
         pass
@@ -111,60 +115,23 @@ async def search_approved_pesticide(
     ingredient: str = "",
 ) -> dict:
     """
-    수목 병해충 방제용 농약을 AI가 생성한 참고 정보로 안내합니다.
-    공식 등록 정보를 조회한 결과가 아니므로 결과의 disclaimer를 사용자에게 함께 안내하세요.
-    농약 제품명·성분명으로도 검색 가능합니다.
+    수목용으로 등록된 농약을 농약안전정보시스템 자료에서 검색합니다.
+    농약 제품명·성분명으로도 검색 가능합니다. 결과에 없는 약제는 권하지 마세요.
 
     Args:
         target_pest:  방제 대상 병해충명 또는 농약 제품명 (예: 스미치온, 솔잎혹파리)
         tree_species: 적용 수종 (미입력 시 전체)
         ingredient:   유효성분명 검색 (예: 이미다클로프리드, 페니트로티온)
     """
-    if ingredient and not target_pest:
-        query_desc = f"'{ingredient}' 성분(또는 제품명)에 관한 농약"
-    elif target_pest:
-        query_desc = f"'{target_pest}' 방제에 등록된 수목용 농약"
-    else:
-        query_desc = "대표적인 수목용 농약"
+    query = {"target_pest": target_pest, "tree_species": tree_species, "ingredient": ingredient}
+    if not any(v.strip() for v in query.values()):
+        return {"query": query, "error": "병해충명, 수종, 성분명 중 하나는 입력해주세요."}
 
-    crop_filter = f"수종 '{tree_species}'에 적용 가능한 것만" if tree_species else ""
-
-    prompt = f"""
-한국에서 {query_desc}을 JSON 배열로 알려주세요. {crop_filter}
-(다른 설명 없이 JSON 배열만 반환)
-
-[{{
-  "product_name": "제품명",
-  "active_ingredient": "유효성분 및 함량",
-  "dilution_ratio": "희석 배수 (예: 1000배)",
-  "application_method": "처리 방법",
-  "re_entry_days": 3,
-  "note": "주의사항"
-}}]
-"""
-    try:
-        response = await anthropic_client.messages.create(
-            model=settings.CLAUDE_MODEL,
-            max_tokens=settings.AI_MAX_TOKENS,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        result = _parse_json(response.content[0].text)
-        pesticides = result if isinstance(result, list) else None
-    except Exception:
-        pesticides = None
-
-    if pesticides is None:  # 조회 실패를 '해당 농약 없음(0건)'으로 오해하지 않도록 구분
-        return {
-            "query": {"target_pest": target_pest, "tree_species": tree_species, "ingredient": ingredient},
-            "error": "농약 정보를 가져오지 못했습니다. 잠시 후 다시 시도해주세요.",
-        }
-
-    return {
-        "query": {"target_pest": target_pest, "tree_species": tree_species, "ingredient": ingredient},
-        "total_count": len(pesticides),
-        "pesticides": pesticides,
-        "disclaimer": PESTICIDE_DISCLAIMER,
-    }
+    result = {"query": query, **pesticide_db.search(target_pest, tree_species, ingredient)}
+    if not result["pesticides"]:
+        result["message"] = pesticide_db.NOT_FOUND
+    result["disclaimer"] = pesticide_db.DISCLAIMER
+    return result
 
 
 async def get_tree_species_info(
@@ -183,6 +150,7 @@ async def get_tree_species_info(
 한국의 수목 '{species_name}'에 대한 관리 정보를 JSON 형식으로 제공하세요.
 {pests_request}
 각 항목은 1~2문장으로 간결하게 작성하세요.
+{NO_PESTICIDE_RULE}
 (다른 설명 없이 JSON만 반환)
 
 {{
@@ -215,7 +183,7 @@ async def get_tree_species_info(
         )
         result = _parse_json(response.content[0].text)
         if result:
-            return result
+            return scrub(result)
     except Exception:
         pass
     return {"species_name": species_name, "error": "수종 정보를 가져오지 못했습니다. 잠시 후 다시 시도해주세요."}

@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 from anthropic import AsyncAnthropic
 from config.settings import settings, key_problem
+from tools import pesticide_db
+from tools.pesticide_db import NO_PESTICIDE_RULE, scrub
 
 anthropic_client = AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
 
@@ -20,6 +22,11 @@ def _ai_error(e: Exception) -> str:
     """AI 호출 예외 메시지에 키 설정 문제(있으면)를 덧붙인다."""
     problem = key_problem("ANTHROPIC_API_KEY", settings.ANTHROPIC_API_KEY)
     return f"{e} ({problem})" if problem else str(e)
+
+
+def _loads(raw: str):
+    """AI의 JSON 응답을 읽고 약제명이 든 문장을 제거한다."""
+    return scrub(json.loads(raw))
 
 
 def _to_list(val) -> list:
@@ -56,6 +63,8 @@ async def diagnose_tree_disease(
 발생 부위: {location}
 피해 범위: {affected_area}
 
+{NO_PESTICIDE_RULE}
+
 반드시 아래 JSON 형식으로만 답변하세요 (다른 설명 없이):
 {{
   "diagnoses": [
@@ -83,12 +92,12 @@ async def diagnose_tree_disease(
         raw = response.content[0].text.strip()
         raw = re.sub(r"```json|```", "", raw).strip()
         try:
-            result = json.loads(raw)
+            result = _loads(raw)
         except json.JSONDecodeError:
             m = re.search(r"\{.*\}", raw, re.DOTALL)
             if m:
                 try:
-                    result = json.loads(m.group())
+                    result = _loads(m.group())
                 except json.JSONDecodeError:
                     result = {"diagnoses": [], "general_advice": "AI 응답 파싱 실패", "need_expert": True}
             else:
@@ -127,6 +136,8 @@ async def diagnose_tree_disease_by_image(
 알려진 수종: {tree_species}
 촬영 위치: {location if location else '미입력'}
 
+{NO_PESTICIDE_RULE}
+
 반드시 아래 JSON 형식으로만 답변하세요:
 {{
   "detected_species": "사진에서 식별된 수종",
@@ -159,12 +170,12 @@ async def diagnose_tree_disease_by_image(
         raw = response.content[0].text.strip()
         raw = re.sub(r"```json|```", "", raw).strip()
         try:
-            return json.loads(raw)
+            return _loads(raw)
         except json.JSONDecodeError:
             m = re.search(r"\{.*\}", raw, re.DOTALL)
             if m:
                 try:
-                    return json.loads(m.group())
+                    return _loads(m.group())
                 except json.JSONDecodeError:
                     pass
         return {"error": "AI 응답 파싱 실패", "image_url": image_url}
@@ -182,12 +193,19 @@ async def get_pest_detail(
 
     Args:
         pest_name:         병해충 이름 (예: 솔잎혹파리, 밤나무혹벌, 미국흰불나방)
-        include_pesticide: 사용 가능한 약제 목록 포함 여부
+        include_pesticide: 수목용 등록 농약 목록 포함 여부
     """
     import re
-    pesticide_field = '"pesticides": ["사용 약제1", "약제2"],' if include_pesticide else ""
+
+    def _with_pesticides(result: dict) -> dict:
+        if include_pesticide:
+            result.update(pesticide_db.search(pest=pest_name))
+            result["pesticide_note"] = pesticide_db.DISCLAIMER if result["pesticides"] else pesticide_db.NOT_FOUND
+        return result
+
     prompt = f"""
 한국의 수목 병해충 '{pest_name}'에 대해 아래 JSON 형식으로 정보를 제공하세요.
+{NO_PESTICIDE_RULE}
 (다른 설명 없이 JSON만 반환)
 
 {{
@@ -198,7 +216,6 @@ async def get_pest_detail(
   "damage_symptoms": "피해 증상 설명",
   "ecology": "생태 및 생활사",
   "control_method": "방제 방법",
-  {pesticide_field}
   "prevention": "예방 방법"
 }}
 """
@@ -211,12 +228,12 @@ async def get_pest_detail(
         raw = response.content[0].text.strip()
         raw = re.sub(r"```json|```", "", raw).strip()
         try:
-            return json.loads(raw)
+            return _with_pesticides(_loads(raw))
         except json.JSONDecodeError:
             m = re.search(r"\{.*\}", raw, re.DOTALL)
             if m:
                 try:
-                    return json.loads(m.group())
+                    return _with_pesticides(_loads(m.group()))
                 except json.JSONDecodeError:
                     pass
     except Exception:
@@ -243,6 +260,7 @@ async def get_seasonal_pest_alert(
     prompt = f"""
 한국의 수목 병해충 전문가로서 {month}월 {region} 지역에서
 주의해야 할 수목 병해충을 JSON 형식으로 알려주세요.
+{NO_PESTICIDE_RULE}
 (다른 설명 없이 JSON만 반환)
 
 {{
@@ -271,12 +289,12 @@ async def get_seasonal_pest_alert(
         raw = response.content[0].text.strip()
         raw = re.sub(r"```json|```", "", raw).strip()
         try:
-            return json.loads(raw)
+            return _loads(raw)
         except json.JSONDecodeError:
             m = re.search(r"\{.*\}", raw, re.DOTALL)
             if m:
                 try:
-                    return json.loads(m.group())
+                    return _loads(m.group())
                 except json.JSONDecodeError:
                     pass
         return {"error": "파싱 실패", "month": month, "region": region}
