@@ -48,20 +48,36 @@ async def _geocode_address(client, address: str, errors: list):
     return None
 
 
+# 카카오맵에서 나무병원은 임업·조경·방제 등 "서비스,산업"으로 분류된다.
+# 이름만 비슷한 사람 병원·동물병원·학원·협회·주차장 등은 다른 대분류라 제외된다.
+TREE_HOSPITAL_CATEGORY = "서비스,산업"
+MAX_PAGES = 3  # 카카오 키워드 검색은 최대 45건(15건 x 3페이지) 제공
+
+
+def _is_tree_hospital(doc: dict) -> bool:
+    return doc.get("category_name", "").split(">")[0].strip() == TREE_HOSPITAL_CATEGORY
+
+
 async def _kakao_keyword_search(client, query: str, lon: float, lat: float, radius_m: int, errors: list) -> list:
+    docs: list = []
     try:
-        resp = await client.get(
-            f"{settings.KAKAO_MAP_API_BASE}/search/keyword.json",
-            headers=_kakao_headers(),
-            params={"query": query, "x": str(lon), "y": str(lat), "radius": radius_m, "size": 15},
-            timeout=5.0,
-        )
-        if resp.status_code == 200:
-            return resp.json().get("documents", [])
-        errors.append(f"search '{query}': {_describe_error(resp)}")
+        for page in range(1, MAX_PAGES + 1):
+            resp = await client.get(
+                f"{settings.KAKAO_MAP_API_BASE}/search/keyword.json",
+                headers=_kakao_headers(),
+                params={"query": query, "x": str(lon), "y": str(lat), "radius": radius_m, "size": 15, "page": page},
+                timeout=5.0,
+            )
+            if resp.status_code != 200:
+                errors.append(f"search '{query}': {_describe_error(resp)}")
+                break
+            body = resp.json()
+            docs.extend(body.get("documents", []))
+            if body.get("meta", {}).get("is_end", True):
+                break
     except Exception as e:
         errors.append(f"search '{query}': {type(e).__name__}: {e}")
-    return []
+    return docs
 
 
 async def find_tree_hospital_nearby(
@@ -110,7 +126,7 @@ async def find_tree_hospital_nearby(
         for docs in results:
             for d in docs:
                 pid = d.get("id", "")
-                if pid in seen_ids:
+                if pid in seen_ids or not _is_tree_hospital(d):
                     continue
                 seen_ids.add(pid)
                 hospitals.append({
@@ -121,6 +137,8 @@ async def find_tree_hospital_nearby(
                     "distance_km":   round(float(d.get("distance", 0)) / 1000, 2),
                     "kakao_url":     d.get("place_url", ""),
                 })
+
+    hospitals.sort(key=lambda h: h["distance_km"])
 
     if not hospitals and errors:
         return {

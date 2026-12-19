@@ -1,8 +1,8 @@
 """
 tools/prescription.py
-카테고리 3: 수목 처방 데이터베이스 Tools (3개)
+카테고리 3: 수목 처방 정보 Tools (3개, AI 생성 참고 정보)
   - get_treatment_prescription  : 수목 처방 조회
-  - search_approved_pesticide   : 승인 농약 검색
+  - search_approved_pesticide   : 농약 참고 정보 검색
   - get_tree_species_info       : 수종 정보 조회
 """
 from __future__ import annotations
@@ -12,6 +12,12 @@ from anthropic import AsyncAnthropic
 from config.settings import settings
 
 anthropic_client = AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
+
+PESTICIDE_DISCLAIMER = (
+    "AI가 생성한 참고 정보이며 공식 처방이나 농약 등록 정보가 아닙니다. "
+    "등록이 취소되었거나 사용이 금지된 농약이 포함될 수 있으니, 사용 전 "
+    "농약안전정보시스템(psis.rda.go.kr)에서 등록 여부를 확인하고 나무의사와 상담하세요."
+)
 
 
 def _parse_json(raw: str):
@@ -35,7 +41,8 @@ async def get_treatment_prescription(
     organic_only: bool = False,
 ) -> dict:
     """
-    진단된 병해충에 대한 공식 처방 방법을 조회합니다.
+    진단된 병해충의 방제·처치 방법을 AI가 생성한 참고 정보로 안내합니다.
+    공식 처방이 아니므로 결과의 disclaimer를 사용자에게 함께 안내하세요.
 
     Args:
         pest_name:    병해충 이름
@@ -76,18 +83,18 @@ async def get_treatment_prescription(
     }}
   ],
   "follow_up": "처치 후 모니터링 방법",
-  "need_professional": true,
-  "disclaimer": "이 처방은 참고용이며 실제 처방은 나무의사에게 받으세요."
+  "need_professional": true
 }}
 """
     try:
         response = await anthropic_client.messages.create(
             model=settings.CLAUDE_MODEL,
-            max_tokens=1024,
+            max_tokens=settings.AI_MAX_TOKENS,
             messages=[{"role": "user", "content": prompt}],
         )
         result = _parse_json(response.content[0].text)
-        if result:
+        if isinstance(result, dict) and result:
+            result["disclaimer"] = PESTICIDE_DISCLAIMER
             return result
     except Exception:
         pass
@@ -104,7 +111,8 @@ async def search_approved_pesticide(
     ingredient: str = "",
 ) -> dict:
     """
-    수목 병해충 방제용으로 승인된 농약을 검색합니다.
+    수목 병해충 방제용 농약을 AI가 생성한 참고 정보로 안내합니다.
+    공식 등록 정보를 조회한 결과가 아니므로 결과의 disclaimer를 사용자에게 함께 안내하세요.
     농약 제품명·성분명으로도 검색 가능합니다.
 
     Args:
@@ -137,19 +145,25 @@ async def search_approved_pesticide(
     try:
         response = await anthropic_client.messages.create(
             model=settings.CLAUDE_MODEL,
-            max_tokens=1024,
+            max_tokens=settings.AI_MAX_TOKENS,
             messages=[{"role": "user", "content": prompt}],
         )
         result = _parse_json(response.content[0].text)
-        pesticides = result if isinstance(result, list) else []
+        pesticides = result if isinstance(result, list) else None
     except Exception:
-        pesticides = []
+        pesticides = None
+
+    if pesticides is None:  # 조회 실패를 '해당 농약 없음(0건)'으로 오해하지 않도록 구분
+        return {
+            "query": {"target_pest": target_pest, "tree_species": tree_species, "ingredient": ingredient},
+            "error": "농약 정보를 가져오지 못했습니다. 잠시 후 다시 시도해주세요.",
+        }
 
     return {
         "query": {"target_pest": target_pest, "tree_species": tree_species, "ingredient": ingredient},
         "total_count": len(pesticides),
         "pesticides": pesticides,
-        "disclaimer": "농약 사용 전 최신 등록 현황을 농촌진흥청(pis.rda.go.kr)에서 반드시 확인하세요.",
+        "disclaimer": PESTICIDE_DISCLAIMER,
     }
 
 
@@ -196,7 +210,7 @@ async def get_tree_species_info(
     try:
         response = await anthropic_client.messages.create(
             model=settings.CLAUDE_MODEL,
-            max_tokens=1024,
+            max_tokens=settings.AI_MAX_TOKENS,
             messages=[{"role": "user", "content": prompt}],
         )
         result = _parse_json(response.content[0].text)

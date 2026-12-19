@@ -77,7 +77,7 @@ async def diagnose_tree_disease(
     try:
         response = await anthropic_client.messages.create(
             model=settings.CLAUDE_MODEL,
-            max_tokens=2048,
+            max_tokens=settings.AI_MAX_TOKENS,
             messages=[{"role": "user", "content": prompt}],
         )
         raw = response.content[0].text.strip()
@@ -147,7 +147,7 @@ async def diagnose_tree_disease_by_image(
     try:
         response = await anthropic_client.messages.create(
             model=settings.CLAUDE_MODEL,
-            max_tokens=2048,
+            max_tokens=settings.AI_MAX_TOKENS,
             messages=[{
                 "role": "user",
                 "content": [
@@ -205,7 +205,7 @@ async def get_pest_detail(
     try:
         response = await anthropic_client.messages.create(
             model=settings.CLAUDE_MODEL,
-            max_tokens=1024,
+            max_tokens=settings.AI_MAX_TOKENS,
             messages=[{"role": "user", "content": prompt}],
         )
         raw = response.content[0].text.strip()
@@ -265,7 +265,7 @@ async def get_seasonal_pest_alert(
     try:
         response = await anthropic_client.messages.create(
             model=settings.CLAUDE_MODEL,
-            max_tokens=2048,
+            max_tokens=settings.AI_MAX_TOKENS,
             messages=[{"role": "user", "content": prompt}],
         )
         raw = response.content[0].text.strip()
