@@ -6,14 +6,9 @@ tools/prescription.py
   - get_tree_species_info       : 수종 정보 조회
 """
 from __future__ import annotations
-import json
-import re
-from anthropic import AsyncAnthropic
-from config.settings import settings
 from tools import pesticide_db
-from tools.pesticide_db import NO_PESTICIDE_RULE, scrub
-
-anthropic_client = AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
+from tools.ai_client import ai_tool, ask_json
+from tools.pesticide_db import NO_PESTICIDE_RULE
 
 PRESCRIPTION_DISCLAIMER = (
     "처치 방법은 AI가 생성한 참고 정보이며 공식 처방이 아닙니다. 실제 처방은 나무의사에게 받으세요. "
@@ -21,20 +16,7 @@ PRESCRIPTION_DISCLAIMER = (
 )
 
 
-def _parse_json(raw: str):
-    raw = re.sub(r"```json|```", "", raw).strip()
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        m = re.search(r"[\[{].*[\]}]", raw, re.DOTALL)
-        if m:
-            try:
-                return json.loads(m.group())
-            except json.JSONDecodeError:
-                pass
-    return None
-
-
+@ai_tool
 async def get_treatment_prescription(
     pest_name: str,
     tree_species: str,
@@ -81,32 +63,17 @@ async def get_treatment_prescription(
   "need_professional": true
 }}
 """
-    try:
-        response = await anthropic_client.messages.create(
-            model=settings.CLAUDE_MODEL,
-            max_tokens=settings.AI_MAX_TOKENS,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        result = _parse_json(response.content[0].text)
-        if isinstance(result, dict) and result:
-            result = scrub(result)
-            found = {"pesticides": []} if organic_only else pesticide_db.search(pest_name, tree_species, limit=5)
-            result["recommended_pesticides"] = found["pesticides"]
-            if organic_only:
-                result["pesticide_note"] = "친환경 처방만 요청하여 농약은 안내하지 않았습니다."
-            elif not found["pesticides"]:
-                result["pesticide_note"] = pesticide_db.NOT_FOUND
-            elif "match_note" in found:
-                result["pesticide_note"] = found["match_note"]
-            result["disclaimer"] = PRESCRIPTION_DISCLAIMER
-            return result
-    except Exception:
-        pass
-    return {
-        "pest_name": pest_name,
-        "tree_species": tree_species,
-        "error": "처방 정보를 가져오지 못했습니다. 잠시 후 다시 시도해주세요.",
-    }
+    result = await ask_json(prompt)
+    found = {"pesticides": []} if organic_only else pesticide_db.search(pest_name, tree_species, limit=5)
+    result["recommended_pesticides"] = found["pesticides"]
+    if organic_only:
+        result["pesticide_note"] = "친환경 처방만 요청하여 농약은 안내하지 않았습니다."
+    elif not found["pesticides"]:
+        result["pesticide_note"] = pesticide_db.NOT_FOUND
+    elif "match_note" in found:
+        result["pesticide_note"] = found["match_note"]
+    result["disclaimer"] = PRESCRIPTION_DISCLAIMER
+    return result
 
 
 async def search_approved_pesticide(
@@ -135,6 +102,7 @@ async def search_approved_pesticide(
     return result
 
 
+@ai_tool
 async def get_tree_species_info(
     species_name: str,
     include_pests: bool = True,
@@ -176,15 +144,4 @@ async def get_tree_species_info(
   "fertilization": "시비 방법 및 시기"
 }}
 """
-    try:
-        response = await anthropic_client.messages.create(
-            model=settings.CLAUDE_MODEL,
-            max_tokens=settings.AI_MAX_TOKENS,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        result = _parse_json(response.content[0].text)
-        if result:
-            return scrub(result)
-    except Exception:
-        pass
-    return {"species_name": species_name, "error": "수종 정보를 가져오지 못했습니다. 잠시 후 다시 시도해주세요."}
+    return await ask_json(prompt)

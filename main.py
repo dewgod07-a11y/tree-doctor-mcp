@@ -7,6 +7,7 @@ from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from tools.ai_client import usage
 from tools.diagnosis import (
     diagnose_tree_disease,
     diagnose_tree_disease_by_image,
@@ -21,7 +22,7 @@ from tools.prescription import (
 )
 
 # 배포 확인용 버전 문자열 (코드 변경 시 갱신 → /health 로 반영 여부 확인)
-APP_VERSION = "2026-12-20-photo-check"
+APP_VERSION = "2026-12-20-usage-limit"
 
 # ── MCP 서버 인스턴스 ─────────────────────────────────────────────
 mcp = FastMCP(
@@ -43,7 +44,7 @@ async def root(request: Request) -> JSONResponse:
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request: Request) -> JSONResponse:
-    return JSONResponse({"status": "ok", "version": APP_VERSION})
+    return JSONResponse({"status": "ok", "version": APP_VERSION, **usage()})
 
 
 # ── Tool 등록 ─────────────────────────────────────────────────────

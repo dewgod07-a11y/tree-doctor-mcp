@@ -9,37 +9,14 @@ tools/diagnosis.py
 """
 
 from __future__ import annotations
-import json
-from datetime import datetime, timedelta, timezone
-from anthropic import AsyncAnthropic
-from config.settings import settings, key_problem
+from datetime import datetime
 from tools import pesticide_db
-from tools.pesticide_db import NO_PESTICIDE_RULE, scrub
-
-anthropic_client = AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
-
-
-def _ai_error(e: Exception) -> str:
-    """AI 호출 예외 메시지에 키 설정 문제(있으면)를 덧붙인다."""
-    problem = key_problem("ANTHROPIC_API_KEY", settings.ANTHROPIC_API_KEY)
-    return f"{e} ({problem})" if problem else str(e)
-
-
-def _loads(raw: str):
-    """AI의 JSON 응답을 읽고 약제명이 든 문장을 제거한다."""
-    return scrub(json.loads(raw))
-
-
-def _to_list(val) -> list:
-    """공공 API가 단일 항목일 때 dict로 반환하는 케이스 처리"""
-    if isinstance(val, list):
-        return val
-    if isinstance(val, dict):
-        return [val]
-    return []
+from tools.ai_client import KST, ai_tool, ask_json
+from tools.pesticide_db import NO_PESTICIDE_RULE
 
 
 # ── Tool 1: diagnose_tree_disease ────────────────────────────────────────────
+@ai_tool
 async def diagnose_tree_disease(
     tree_species: str,
     symptoms: str,
@@ -83,28 +60,7 @@ async def diagnose_tree_disease(
   "need_expert": true
 }}
 """
-    import re
-    try:
-        response = await anthropic_client.messages.create(
-            model=settings.CLAUDE_MODEL,
-            max_tokens=settings.AI_MAX_TOKENS,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        raw = response.content[0].text.strip()
-        raw = re.sub(r"```json|```", "", raw).strip()
-        try:
-            result = _loads(raw)
-        except json.JSONDecodeError:
-            m = re.search(r"\{.*\}", raw, re.DOTALL)
-            if m:
-                try:
-                    result = _loads(m.group())
-                except json.JSONDecodeError:
-                    result = {"diagnoses": [], "general_advice": "AI 응답 파싱 실패", "need_expert": True}
-            else:
-                result = {"diagnoses": [], "general_advice": "AI 응답 파싱 실패", "need_expert": True}
-    except Exception as e:
-        result = {"diagnoses": [], "general_advice": f"AI 진단 오류: {_ai_error(e)}", "need_expert": True}
+    result = await ask_json(prompt)
     result["input"] = {
         "tree_species": tree_species,
         "symptoms": symptoms,
@@ -147,6 +103,7 @@ def _check_photo_result(result: dict) -> dict:
     return result
 
 
+@ai_tool
 async def diagnose_tree_disease_by_image(
     image_url: str,
     tree_species: str = "모름",
@@ -196,38 +153,11 @@ async def diagnose_tree_disease_by_image(
   ]
 }}
 """
-    import re
-    try:
-        response = await anthropic_client.messages.create(
-            model=settings.VISION_MODEL,
-            max_tokens=settings.AI_MAX_TOKENS,
-            output_config={"effort": "medium"},
-            messages=[{
-                "role": "user",
-                "content": [
-                    {"type": "image", "source": {"type": "url", "url": image_url}},
-                    {"type": "text", "text": prompt},
-                ],
-            }],
-        )
-        # 이 모델은 답변 앞에 thinking 블록이 올 수 있어 text 블록만 읽는다
-        raw = "".join(b.text for b in response.content if b.type == "text").strip()
-        raw = re.sub(r"```json|```", "", raw).strip()
-        try:
-            return _check_photo_result(_loads(raw))
-        except json.JSONDecodeError:
-            m = re.search(r"\{.*\}", raw, re.DOTALL)
-            if m:
-                try:
-                    return _check_photo_result(_loads(m.group()))
-                except json.JSONDecodeError:
-                    pass
-        return {"error": "AI 응답 파싱 실패", "image_url": image_url}
-    except Exception as e:
-        return {"error": f"AI 비전 진단 오류: {_ai_error(e)}", "image_url": image_url}
+    return _check_photo_result(await ask_json(prompt, image_url))
 
 
 # ── Tool 3: get_pest_detail ──────────────────────────────────────────────────
+@ai_tool
 async def get_pest_detail(
     pest_name: str,
     include_pesticide: bool = False,
@@ -239,14 +169,6 @@ async def get_pest_detail(
         pest_name:         병해충 이름 (예: 솔잎혹파리, 밤나무혹벌, 미국흰불나방)
         include_pesticide: 수목용 등록 농약 목록 포함 여부
     """
-    import re
-
-    def _with_pesticides(result: dict) -> dict:
-        if include_pesticide:
-            result.update(pesticide_db.search(pest=pest_name))
-            result["pesticide_note"] = pesticide_db.DISCLAIMER if result["pesticides"] else pesticide_db.NOT_FOUND
-        return result
-
     prompt = f"""
 한국의 수목 병해충 '{pest_name}'에 대해 아래 JSON 형식으로 정보를 제공하세요.
 {NO_PESTICIDE_RULE}
@@ -263,33 +185,15 @@ async def get_pest_detail(
   "prevention": "예방 방법"
 }}
 """
-    try:
-        response = await anthropic_client.messages.create(
-            model=settings.CLAUDE_MODEL,
-            max_tokens=settings.AI_MAX_TOKENS,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        raw = response.content[0].text.strip()
-        raw = re.sub(r"```json|```", "", raw).strip()
-        try:
-            return _with_pesticides(_loads(raw))
-        except json.JSONDecodeError:
-            m = re.search(r"\{.*\}", raw, re.DOTALL)
-            if m:
-                try:
-                    return _with_pesticides(_loads(m.group()))
-                except json.JSONDecodeError:
-                    pass
-    except Exception:
-        pass
-    return {"pest_name": pest_name, "error": f"'{pest_name}' 정보를 가져오지 못했습니다."}
+    result = await ask_json(prompt)
+    if include_pesticide:
+        result.update(pesticide_db.search(pest=pest_name))
+        result["pesticide_note"] = pesticide_db.DISCLAIMER if result["pesticides"] else pesticide_db.NOT_FOUND
+    return result
 
 
 # ── Tool 4: get_seasonal_pest_alert ─────────────────────────────────────────
-_KST = timezone(timedelta(hours=9))
-_alert_cache: dict[tuple, dict] = {}  # (날짜, 월, 지역) → 결과. 같은 질문은 그날 결과를 재사용한다
-
-
+@ai_tool
 async def get_seasonal_pest_alert(
     month: int = 0,
     region: str = "전국",
@@ -301,21 +205,9 @@ async def get_seasonal_pest_alert(
         month:  조회 월 (1~12, 0이면 현재 월 자동 적용)
         region: 지역명 (예: 서울, 경기, 전남)
     """
-    now = datetime.now(_KST)
     if month == 0:
-        month = now.month
-
-    today, region = now.date(), region.strip() or "전국"
-    key = (today, month, region)
-    if key in _alert_cache:
-        return _alert_cache[key]
-
-    def _remember(result: dict) -> dict:
-        for old in [k for k in _alert_cache if k[0] != today]:
-            del _alert_cache[old]
-        if len(_alert_cache) < 500:
-            _alert_cache[key] = result
-        return result
+        month = datetime.now(KST).month
+    region = region.strip() or "전국"
 
     prompt = f"""
 한국의 수목 병해충 전문가로서 {month}월 {region} 지역에서
@@ -340,24 +232,4 @@ async def get_seasonal_pest_alert(
   "monthly_tip": "이달의 수목 관리 핵심 포인트"
 }}
 """
-    import re
-    try:
-        response = await anthropic_client.messages.create(
-            model=settings.CLAUDE_MODEL,
-            max_tokens=settings.AI_MAX_TOKENS,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        raw = response.content[0].text.strip()
-        raw = re.sub(r"```json|```", "", raw).strip()
-        try:
-            return _remember(_loads(raw))
-        except json.JSONDecodeError:
-            m = re.search(r"\{.*\}", raw, re.DOTALL)
-            if m:
-                try:
-                    return _remember(_loads(m.group()))
-                except json.JSONDecodeError:
-                    pass
-        return {"error": "파싱 실패", "month": month, "region": region}
-    except Exception as e:
-        return {"error": f"AI 오류: {_ai_error(e)}", "month": month, "region": region}
+    return await ask_json(prompt)
