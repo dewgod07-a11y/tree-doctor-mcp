@@ -35,6 +35,7 @@ class Settings:
     KAKAO_MAP_API_BASE: str = "https://dapi.kakao.com/v2/local"
     ANTHROPIC_API_KEY: str = _env_key("ANTHROPIC_API_KEY")
     CLAUDE_MODEL: str = "claude-haiku-4-5-20251001"
+    VISION_MODEL: str = "claude-haiku-5-5"  # 사진 진단용 (시험 사진에서 Haiku 4.5보다 정확하고 저렴)
     AI_MAX_TOKENS: int = 4096  # 짧으면 JSON 응답이 중간에 잘려 파싱에 실패함
     HOST: str = os.getenv("HOST", "0.0.0.0")
     PORT: int = int(os.getenv("PORT", "8000"))
