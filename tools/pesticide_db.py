@@ -124,10 +124,11 @@ def search(pest: str = "", tree: str = "", ingredient: str = "", limit: int = 10
         "total_count": len(items),
         **({"match_note": SIMILAR_NAME} if similar else {}),
         "pesticides": [{
-            "product_name": i["product"],
-            "brand_names": i["brands"][:5],
+            # 상표명은 특정 제품 홍보가 되지 않도록 검색에만 쓰고 결과에는 넣지 않는다
+            "active_ingredient": i["product"].rpartition(" ")[0] or i["product"],
+            "formulation": i["product"].rpartition(" ")[2],
+            "content": i["content"],
             "type": i["use"],
-            "active_ingredient_content": i["content"],
             "registered_tree": i["crop"],
             "registered_pest": i["pest"],
             "dilution_ratio": i["dilution"],

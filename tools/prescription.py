@@ -43,7 +43,7 @@ async def get_treatment_prescription(
 ) -> dict:
     """
     진단된 병해충의 처치 방법(AI 참고 정보)과 해당 수목에 등록된 농약(농약안전정보시스템 자료)을 안내합니다.
-    recommended_pesticides에 없는 약제는 권하지 마세요.
+    recommended_pesticides에 없는 약제는 권하지 말고, 상표명(제품명) 없이 성분명으로만 안내하세요.
     공식 처방이 아니므로 결과의 disclaimer를 사용자에게 함께 안내하세요.
 
     Args:
@@ -116,7 +116,8 @@ async def search_approved_pesticide(
 ) -> dict:
     """
     수목용으로 등록된 농약을 농약안전정보시스템 자료에서 검색합니다.
-    농약 제품명·성분명으로도 검색 가능합니다. 결과에 없는 약제는 권하지 마세요.
+    농약 제품명·성분명으로도 검색 가능합니다. 결과에 없는 약제는 권하지 말고,
+    상표명(제품명) 없이 성분명으로만 안내하세요.
 
     Args:
         target_pest:  방제 대상 병해충명 또는 농약 제품명 (예: 스미치온, 솔잎혹파리)

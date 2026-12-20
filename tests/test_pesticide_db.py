@@ -4,6 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tools import pesticide_db
 from tools.pesticide_db import SCRUBBED, scrub, search
 
 
@@ -15,7 +16,7 @@ def test_cancelled_and_unsuitable_products_are_not_offered():
 
 def test_fumigants_quarantine_and_high_toxicity_are_excluded():
     for p in search(limit=10_000)["pesticides"]:
-        assert "훈증" not in p["product_name"]
+        assert "훈증" not in p["formulation"]
         assert "검역" not in p["timing"] and "밀폐" not in p["timing"]
         assert "고독성" not in p["toxicity"]
 
@@ -33,6 +34,17 @@ def test_common_names_match():
     assert search(pest="솔잎혹파리", tree="적송")["total_count"] > 0
     assert search(pest="벚나무 응애", tree="왕벚나무")["total_count"] > 0
     assert search(pest="스미치온")["total_count"] > 0
+
+
+def test_brand_names_are_searchable_but_not_returned():
+    found = search(pest="스미치온", limit=1000)["pesticides"]
+    assert found and all("페니트로티온" in p["active_ingredient"] for p in found)
+    products = {i["product"] for i in pesticide_db._ITEMS}
+    for p in search(limit=10_000)["pesticides"]:
+        assert not any("brand" in k or k == "product_name" for k in p)
+        assert p["active_ingredient"] and p["formulation"]
+        # 성분명과 제형은 등록 자료의 품목명 그대로여야 한다 (상표명이 섞이지 않음)
+        assert f"{p['active_ingredient']} {p['formulation']}" in products, p
 
 
 def test_vague_or_different_names():
