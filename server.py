@@ -22,18 +22,13 @@ from tools.prescription import (
     search_approved_pesticide,
     get_tree_species_info,
 )
-from tools.schedule import (
-    create_tree_care_schedule,
-    get_tree_care_history,
-    send_care_reminder_to_kakao,
-)
 
 # ── MCP 서버 인스턴스 생성 ─────────────────────────────────────
 mcp = FastMCP(
     name="나무의사 MCP",
     instructions=(
-        "수목 병해충 진단, 나무병원 찾기, 수목 처방 DB 조회, "
-        "관리 일정 등록까지 — 나무를 지키는 AI 도구 모음입니다."
+        "수목 병해충 진단, 계절별 주의 병해충, 처치 방법과 수목용 등록 농약, "
+        "수종 정보, 나무병원 찾기 기능을 제공합니다."
     ),
 )
 
@@ -52,10 +47,8 @@ mcp.tool()(get_treatment_prescription)
 mcp.tool()(search_approved_pesticide)
 mcp.tool()(get_tree_species_info)
 
-# 📅 관리 일정·이력 (3개)
-mcp.tool()(create_tree_care_schedule)
-mcp.tool()(get_tree_care_history)
-mcp.tool()(send_care_reminder_to_kakao)
+# 일정·이력·카카오톡 알림(tools/schedule.py)은 미완성이라 등록하지 않는다.
+# 공개 전 필요: 영구 저장소, 사용자별 기록 구분, 카카오 OAuth 토큰
 
 
 # ── 실행 ──────────────────────────────────────────────────────

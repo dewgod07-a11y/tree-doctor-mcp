@@ -1,6 +1,6 @@
 # 🌳 나무의사 MCP 서버
 
-> 수목 병해충 진단 · 나무병원 찾기 · 수목 처방 DB · 관리 일정 관리
+> 수목 병해충 진단 · 나무병원 찾기 · 수목 처방 · 등록 농약 검색
 > 카카오 PlayMCP 등록용 MCP 서버
 
 ---
@@ -19,7 +19,7 @@ tree_doctor_mcp/
 │   ├── diagnosis.py       ← 🔬 병해충 진단 (Tool 1~4)
 │   ├── hospital.py        ← 🏥 나무병원 찾기 (Tool 5~7)
 │   ├── prescription.py    ← 💊 수목 처방 DB (Tool 8~10)
-│   └── schedule.py        ← 📅 관리 일정 (Tool 11~13)
+│   └── schedule.py        ← 📅 관리 일정 (미완성, 서버에 등록하지 않음)
 │
 ├── utils/
 │   └── api_client.py      ← 공공데이터 API 공통 호출
@@ -92,15 +92,6 @@ gcloud run deploy tree-doctor-mcp \
 
 ---
 
-## 🔌 카카오 PlayMCP 도구함 연동
-
-1. playmcp.kakao.com → 도구함 → `+ 도구 추가`
-2. `카카오 톡캘린더 MCP` 추가 → 일정 자동 등록 활성화
-3. `카카오톡 나와의 채팅방 MCP` 추가 → 알림 발송 활성화
-4. Claude 설정 → 커스텀 커넥터 → PlayMCP 도구함 URL 등록
-
----
-
 ## 💬 테스트 대화 예시
 
 AI에게 아래와 같이 말해보세요:
@@ -115,8 +106,8 @@ AI에게 아래와 같이 말해보세요:
 "이번 달에 주의해야 할 병해충 알려줘"
 → get_seasonal_pest_alert 자동 실행
 
-"다음 주 화요일에 여의도공원 은행나무 방제 일정 등록해줘"
-→ create_tree_care_schedule + 카카오 캘린더 연동
+"소나무 솔잎혹파리에 등록된 농약 알려줘"
+→ search_approved_pesticide 자동 실행
 ```
 
 ---
